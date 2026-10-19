@@ -1,0 +1,8 @@
+.env
+naukri_chrome_profile/
+*.csv
+*.log
+__pycache__/
+*.pyc
+.venv/
+venv/
