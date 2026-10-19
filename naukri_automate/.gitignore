@@ -4,5 +4,3 @@ naukri_chrome_profile/
 *.log
 __pycache__/
 *.pyc
-.venv/
-venv/
