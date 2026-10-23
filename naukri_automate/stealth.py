@@ -21,6 +21,20 @@ window.chrome = window.chrome || { runtime: {} };
             ? Promise.resolve({ state: Notification.permission })
             : q(p);
 })();
+
+Object.defineProperty(window, 'outerWidth', { get: () => window.innerWidth + 16 });
+Object.defineProperty(window, 'outerHeight', { get: () => window.innerHeight + 88 });
+Object.defineProperty(navigator, 'plugins', { get: () => [1, 2, 3, 4, 5] });
+Object.defineProperty(navigator, 'languages', { get: () => ['en-IN', 'en-US', 'en'] });
+
+(() => {
+    const getParameter = WebGLRenderingContext.prototype.getParameter;
+    WebGLRenderingContext.prototype.getParameter = function(param) {
+        if (param === 37445) return 'Intel Inc.';
+        if (param === 37446) return 'Intel Iris OpenGL Engine';
+        return getParameter.call(this, param);
+    };
+})();
 """
 
 

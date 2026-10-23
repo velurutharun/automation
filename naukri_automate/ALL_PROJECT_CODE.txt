@@ -1,0 +1,842 @@
+﻿
+
+
+================================================================================
+FILE: .gitignore
+================================================================================
+
+.env
+naukri_chrome_profile/
+*.csv
+*.log
+__pycache__/
+*.pyc
+service_account.json
+
+
+
+================================================================================
+FILE: browser.py
+================================================================================
+
+"""
+Launch real installed Chrome via undetected-chromedriver.
+"""
+import random
+import time
+from pathlib import Path
+
+import undetected_chromedriver as uc
+
+from config import Config
+from stealth import apply_stealth
+
+
+def build_driver() -> uc.Chrome:
+    profile = Path(Config.PROFILE_DIR).resolve()
+    profile.mkdir(exist_ok=True)
+
+    options = uc.ChromeOptions()
+    options.add_argument(f"--user-data-dir={profile}")
+    options.add_argument("--start-maximized")
+    options.add_argument("--lang=en-IN")
+    options.add_argument("--no-first-run")
+    options.add_argument("--no-default-browser-check")
+    options.add_argument("--disable-infobars")
+
+    if Config.PROXY_URL:
+        options.add_argument(f"--proxy-server={Config.PROXY_URL}")
+
+    driver = uc.Chrome(
+        options=options,
+        use_subprocess=True,
+        version_main=None,
+    )
+
+    apply_stealth(driver)
+    time.sleep(random.uniform(1.5, 3.0))
+    return driver
+
+
+================================================================================
+FILE: config.py
+================================================================================
+
+"""
+Central configuration: reads .env, defines selectors & timing.
+"""
+import os
+from dotenv import load_dotenv
+
+load_dotenv()
+
+
+class Config:
+    # ---------- Credentials (from .env) ----------
+    EMAIL = os.getenv("NAUKRI_EMAIL", "").strip()
+    PASSWORD = os.getenv("NAUKRI_PASSWORD", "").strip()
+
+    # ---------- Proxy ----------
+    PROXY_URL = os.getenv("PROXY_URL", "").strip() or None
+
+    # ---------- Browser ----------
+    HEADLESS = False
+    PROFILE_DIR = "naukri_chrome_profile"
+
+    # ---------- URLs ----------
+    HOME_URL = "https://www.naukri.com/"
+    LOGIN_URL = "https://www.naukri.com/nlogin/login"
+
+    # ---------- Selectors ----------
+    SEL_EMAIL_INPUT    = "input[placeholder='Enter Email ID / Username']"
+    SEL_PASSWORD_INPUT = "input[placeholder='Enter Password']"
+    SEL_LOGIN_BUTTON   = "//button[normalize-space()='Login']"
+
+    SEL_JOB_CARD       = "div.srp-jobtuple-wrapper, article.jobTuple"
+    SEL_JOB_TITLE      = "a.title"
+    SEL_JOB_COMPANY    = "a.comp-name"
+    SEL_JOB_LOCATION   = "span.locWdth"
+    SEL_JOB_EXPERIENCE = "span.expwdth"
+    SEL_JOB_SALARY     = "span.sal"
+    SEL_JOB_POSTED     = "span.job-post-day"
+
+    # ---------- Timeouts ----------
+    PAGE_LOAD_TIMEOUT    = 30
+    ELEMENT_WAIT_TIMEOUT = 15
+
+
+================================================================================
+FILE: diagnose.py
+================================================================================
+
+"""
+One-shot diagnostic â€” prints what Naukri actually shows and
+whether the login fields are found.
+"""
+import time
+
+from selenium.webdriver.common.by import By
+
+from browser import build_driver
+
+
+def main():
+    d = build_driver()
+
+    print("\n[diag] Navigating to Naukri login page...")
+    d.get("https://www.naukri.com/nlogin/login")
+    time.sleep(6)
+
+    print("URL:  ", d.current_url)
+    print("TITLE:", d.title)
+    print("-" * 60)
+
+    email_boxes = d.find_elements(
+        By.CSS_SELECTOR, "input[placeholder='Enter Email ID / Username']"
+    )
+    pwd_boxes = d.find_elements(By.CSS_SELECTOR, "input[type='password']")
+    login_btns = d.find_elements(By.XPATH, "//button[normalize-space()='Login']")
+
+    print(f"Email box (old selector): {len(email_boxes)} found")
+    print(f"Password box found:       {len(pwd_boxes)} found")
+    print(f"Login button found:       {len(login_btns)} found")
+    print("-" * 60)
+
+    print("All <input> elements on the page:")
+    all_inputs = d.find_elements(By.TAG_NAME, "input")
+    if not all_inputs:
+        print("  (none)")
+    for i, inp in enumerate(all_inputs):
+        try:
+            ph = inp.get_attribute("placeholder") or ""
+            nm = inp.get_attribute("name") or ""
+            tp = inp.get_attribute("type") or ""
+            idd = inp.get_attribute("id") or ""
+            print(f"  [{i}] placeholder={ph!r} name={nm!r} type={tp!r} id={idd!r}")
+        except Exception as e:
+            print(f"  [{i}] error reading: {e}")
+
+    print("-" * 60)
+    print("All <button> elements on the page:")
+    all_buttons = d.find_elements(By.TAG_NAME, "button")
+    if not all_buttons:
+        print("  (none)")
+    for i, btn in enumerate(all_buttons):
+        try:
+            txt = (btn.text or "").strip().replace("\n", " ")
+            print(f"  [{i}] {txt!r}")
+        except Exception as e:
+            print(f"  [{i}] error reading: {e}")
+
+    print("-" * 60)
+    input("Press Enter here to close Chrome...")
+    d.quit()
+
+
+if __name__ == "__main__":
+    main()
+
+
+================================================================================
+FILE: human_agent.py
+================================================================================
+
+"""
+HumanAgent â€” wraps a Selenium driver with human-like behaviors.
+"""
+import random
+import time
+
+from selenium.webdriver.common.action_chains import ActionChains
+from selenium.webdriver.common.keys import Keys
+
+
+P_THINKING_PAUSE    = 0.08
+P_TYPO              = 0.03
+P_SCROLL_BACK       = 0.35
+P_DOUBLE_TAKE       = 0.10
+P_READ_BEFORE_CLICK = 0.60
+
+
+class HumanAgent:
+    def __init__(self, driver):
+        self.driver = driver
+
+    # ---------- Pauses ----------
+    def wait(self, lo=0.4, hi=1.2):
+        time.sleep(random.uniform(lo, hi))
+
+    def read_pause(self, lo=1.5, hi=4.0):
+        time.sleep(random.uniform(lo, hi))
+
+    def micro_pause(self):
+        time.sleep(random.uniform(0.05, 0.20))
+
+    def thinking_pause(self):
+        time.sleep(random.uniform(0.6, 1.8))
+
+    # ---------- Mouse ----------
+    def _move_mouse_random(self):
+        try:
+            ActionChains(self.driver).move_by_offset(
+                random.randint(-80, 80), random.randint(-80, 80)
+            ).perform()
+            self.micro_pause()
+        except Exception:
+            pass
+
+    def move_to(self, element):
+        self._move_mouse_random()
+        ActionChains(self.driver).move_to_element(element).perform()
+        self.micro_pause()
+
+    def hover(self, element):
+        self.move_to(element)
+        time.sleep(random.uniform(0.2, 0.7))
+
+    # ---------- Click ----------
+    def click(self, element):
+        self.move_to(element)
+        if random.random() < P_DOUBLE_TAKE:
+            self._move_mouse_random()
+            self.micro_pause()
+            self.move_to(element)
+        if random.random() < P_READ_BEFORE_CLICK:
+            self.thinking_pause()
+        try:
+            element.click()
+        except Exception:
+            self.driver.execute_script("arguments[0].click();", element)
+        self.wait(0.3, 0.9)
+
+    # ---------- Type ----------
+    def type_into(self, element, text: str, fast: bool = False):
+        self.click(element)
+        lo, hi = (0.05, 0.12) if fast else (0.08, 0.22)
+
+        for ch in text:
+            if random.random() < P_TYPO and ch.isalpha():
+                wrong = random.choice("abcdefghijklmnopqrstuvwxyz")
+                element.send_keys(wrong)
+                time.sleep(random.uniform(0.05, 0.15))
+                element.send_keys(Keys.BACKSPACE)
+                time.sleep(random.uniform(0.05, 0.15))
+
+            element.send_keys(ch)
+            time.sleep(random.uniform(lo, hi))
+
+            if random.random() < P_THINKING_PAUSE:
+                self.thinking_pause()
+
+        self.wait(0.2, 0.5)
+
+    # ---------- Scroll ----------
+    def scroll_like_reading(self, steps: int = None):
+        if steps is None:
+            steps = random.randint(3, 6)
+        for _ in range(steps):
+            px = random.randint(180, 620)
+            self.driver.execute_script(f"window.scrollBy(0, {px});")
+            time.sleep(random.uniform(0.4, 1.3))
+            if random.random() < P_SCROLL_BACK:
+                back = random.randint(60, 220)
+                self.driver.execute_script(f"window.scrollBy(0, -{back});")
+                time.sleep(random.uniform(0.2, 0.6))
+            if random.random() < 0.15:
+                time.sleep(random.uniform(1.0, 2.5))
+
+    def scroll_to_element(self, element):
+        self.driver.execute_script(
+            "arguments[0].scrollIntoView({behavior:'smooth', block:'center'});",
+            element,
+        )
+        time.sleep(random.uniform(0.8, 1.6))
+
+    # ---------- Passive behavior ----------
+    def idle(self, seconds=None):
+        seconds = seconds or random.uniform(2.0, 5.0)
+        end = time.time() + seconds
+        while time.time() < end:
+            self._move_mouse_random()
+            time.sleep(random.uniform(0.4, 1.2))
+
+    def read_page(self):
+        self.read_pause(1.2, 2.5)
+        self.scroll_like_reading(steps=random.randint(2, 4))
+        self.read_pause(0.8, 1.8)
+
+
+================================================================================
+FILE: job_search.py
+================================================================================
+
+"""
+Naukri job search + scrape with human-like cadence.
+"""
+import csv
+import random
+from urllib.parse import quote
+
+from selenium.common.exceptions import TimeoutException
+from selenium.webdriver.common.by import By
+from selenium.webdriver.support.ui import WebDriverWait
+
+from config import Config
+from human_agent import HumanAgent
+
+
+def search_jobs(driver, keyword: str, location: str = "",
+                max_pages: int = 3, output_csv: str = None) -> list:
+    agent = HumanAgent(driver)
+
+    slug = keyword.lower().replace(" ", "-")
+    params = [f"k={quote(keyword)}"]
+    if location:
+        params.append(f"l={quote(location)}")
+    url = f"https://www.naukri.com/{slug}-jobs?" + "&".join(params)
+
+    print(f"[search] {url}")
+    driver.get(url)
+
+    try:
+        WebDriverWait(driver, Config.PAGE_LOAD_TIMEOUT).until(
+            lambda d: d.execute_script("return document.readyState") == "complete"
+        )
+    except TimeoutException:
+        print("[search] Load timeout.")
+
+    agent.read_page()
+    agent.idle(random.uniform(1.5, 3.5))
+
+    if _blocked(driver):
+        print("[search] Possible block page. Solve manually.")
+        input("Press Enter after resolving...")
+
+    all_jobs = []
+    for page in range(1, max_pages + 1):
+        jobs = _scrape(driver)
+        all_jobs.extend(jobs)
+        print(f"[search] Page {page}: {len(jobs)} jobs")
+
+        agent.scroll_like_reading(steps=random.randint(3, 6))
+        agent.idle(random.uniform(2.0, 5.0))
+
+        if page < max_pages:
+            if not _next(driver, agent):
+                break
+            agent.read_page()
+
+    if output_csv and all_jobs:
+        _save(all_jobs, output_csv)
+        print(f"[search] Saved {len(all_jobs)} jobs -> {output_csv}")
+
+    return all_jobs
+
+
+def _scrape(driver):
+    jobs = []
+    try:
+        cards = driver.find_elements(By.CSS_SELECTOR, Config.SEL_JOB_CARD)
+    except Exception:
+        cards = []
+
+    for c in cards:
+        try:
+            title = _t(c, Config.SEL_JOB_TITLE)
+            if not title:
+                continue
+            jobs.append({
+                "title": title,
+                "company": _t(c, Config.SEL_JOB_COMPANY),
+                "location": _t(c, Config.SEL_JOB_LOCATION),
+                "experience": _t(c, Config.SEL_JOB_EXPERIENCE),
+                "salary": _t(c, Config.SEL_JOB_SALARY),
+                "posted": _t(c, Config.SEL_JOB_POSTED),
+                "link": _a(c, Config.SEL_JOB_TITLE, "href"),
+            })
+        except Exception:
+            continue
+    return jobs
+
+
+def _t(p, css):
+    try:
+        return p.find_element(By.CSS_SELECTOR, css).text.strip()
+    except Exception:
+        return ""
+
+
+def _a(p, css, attr):
+    try:
+        return p.find_element(By.CSS_SELECTOR, css).get_attribute(attr) or ""
+    except Exception:
+        return ""
+
+
+def _next(driver, agent) -> bool:
+    for xp in ["//a[normalize-space()='Next']",
+               "//span[normalize-space()='Next']/.."]:
+        try:
+            btn = driver.find_element(By.XPATH, xp)
+            agent.scroll_to_element(btn)
+            agent.hover(btn)
+            agent.thinking_pause()
+            try:
+                btn.click()
+            except Exception:
+                driver.execute_script("arguments[0].click();", btn)
+            agent.read_page()
+            return True
+        except Exception:
+            continue
+    return False
+
+
+def _blocked(driver) -> bool:
+    u = driver.current_url.lower()
+    t = (driver.title or "").lower()
+    return any(k in u for k in ("captcha", "challenge", "blocked")) \
+        or any(k in t for k in ("access denied", "just a moment"))
+
+
+def _save(jobs, path):
+    seen, uniq = set(), []
+    for j in jobs:
+        k = j.get("link") or (j["title"], j["company"])
+        if k in seen:
+            continue
+        seen.add(k)
+        uniq.append(j)
+
+    fields = ["title", "company", "location",
+              "experience", "salary", "posted", "link"]
+    with open(path, "w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, fieldnames=fields)
+        w.writeheader()
+        w.writerows(uniq)
+
+
+================================================================================
+FILE: login.py
+================================================================================
+
+"""
+Naukri login logic:
+  - If already logged in  ->  skip, return True
+  - If not logged in      ->  log in, then return True
+"""
+import time
+
+from selenium.common.exceptions import TimeoutException
+from selenium.webdriver.common.by import By
+from selenium.webdriver.support import expected_conditions as EC
+from selenium.webdriver.support.ui import WebDriverWait
+
+from config import Config
+from human_agent import HumanAgent
+
+
+# --- Candidate selectors (tries multiple in case Naukri changes UI) ---
+EMAIL_SELECTORS = [
+    "input[placeholder='Enter Email ID / Username']",
+    "input#usernameField",
+    "input[type='text'][placeholder*='Email']",
+    "input[type='text'][placeholder*='Username']",
+]
+
+PASSWORD_SELECTORS = [
+    "input[placeholder='Enter Password']",
+    "input#passwordField",
+    "input[type='password']",
+]
+
+LOGIN_BUTTON_SELECTORS = [
+    (By.XPATH, "//button[normalize-space()='Login']"),
+    (By.XPATH, "//button[contains(., 'Login')]"),
+    (By.CSS_SELECTOR, "button[type='submit']"),
+]
+
+
+# ---------------------------------------------------------------------------
+# PUBLIC ENTRY POINT
+# ---------------------------------------------------------------------------
+def ensure_logged_in(driver) -> bool:
+    """
+    Guarantees that the driver ends up on a logged-in session.
+    Returns True on success, False on failure.
+    """
+    agent = HumanAgent(driver)
+
+    print("[login] Opening Naukri homepage...")
+    driver.get("https://www.naukri.com/")
+    agent.read_pause(2.0, 4.0)
+
+    # ---- 1. Are we already logged in? ----
+    if _is_logged_in(driver):
+        print("[login] âœ… Already logged in â€” skipping login.")
+        agent.idle(random_uniform := __import__("random").uniform(1.5, 3.0))
+        return True
+
+    # ---- 2. Not logged in â€” perform login ----
+    print("[login] âŒ Not logged in â€” starting login flow.")
+
+    # Navigate to dedicated login page
+    driver.get("https://www.naukri.com/nlogin/login")
+    try:
+        WebDriverWait(driver, 15).until(
+            EC.presence_of_element_located((By.TAG_NAME, "input"))
+        )
+    except TimeoutException:
+        print("[login] Login page did not render in 15s.")
+
+    agent.read_pause(1.5, 3.0)
+
+    # ---- 2a. Find email field ----
+    email_box, email_sel = _find_first(driver, EMAIL_SELECTORS)
+    if not email_box:
+        print("[login] âŒ Email field not found. Dumping inputs:")
+        _dump_inputs(driver)
+        return False
+    print(f"[login] Email field found: {email_sel}")
+
+    # ---- 2b. Find password field ----
+    pwd_box, pwd_sel = _find_first(driver, PASSWORD_SELECTORS)
+    if not pwd_box:
+        print("[login] âŒ Password field not found.")
+        return False
+    print(f"[login] Password field found: {pwd_sel}")
+
+    if not Config.EMAIL or not Config.PASSWORD:
+        raise ValueError("Set NAUKRI_EMAIL / NAUKRI_PASSWORD in .env")
+
+    # ---- 2c. Type credentials ----
+    print(f"[login] Typing email: {Config.EMAIL}")
+    agent.scroll_to_element(email_box)
+    agent.hover(email_box)
+    agent.type_into(email_box, Config.EMAIL)
+
+    print("[login] Typing password...")
+    agent.hover(pwd_box)
+    agent.type_into(pwd_box, Config.PASSWORD)
+
+    # ---- 2d. Click Login button ----
+    login_btn = _find_button(driver, LOGIN_BUTTON_SELECTORS)
+    if not login_btn:
+        print("[login] âŒ Login button not found.")
+        return False
+
+    agent.scroll_to_element(login_btn)
+    agent.hover(login_btn)
+    agent.thinking_pause()
+    print("[login] Clicking Login...")
+    agent.click(login_btn)
+
+    # ---- 2e. Wait for dashboard ----
+    print("[login] Waiting for dashboard redirect...")
+    try:
+        WebDriverWait(driver, 25).until(
+            lambda d: _is_logged_in(d)
+        )
+        print("[login] âœ… Login successful.")
+        return True
+    except TimeoutException:
+        print("[login] âš ï¸ Login may require OTP / captcha.")
+        input("[login] Complete login manually in Chrome, then press Enter here: ")
+        return _is_logged_in(driver)
+
+
+# ---------------------------------------------------------------------------
+# HELPERS
+# ---------------------------------------------------------------------------
+def _is_logged_in(driver) -> bool:
+    """
+    Detect logged-in state via presence of common dashboard elements.
+    Also acts as a fallback: if the URL clearly isn't a login page, treat
+    it as logged in only if we find at least one strong marker.
+    """
+    # Strong markers â€” these ONLY appear when logged in
+    strong_markers = [
+        "//div[contains(@class,'nI-gNb-drawer')]",
+        "//a[contains(@href,'/mnjuser/profile')]",
+        "//a[contains(@href,'/mnjuser/homepage')]",
+        "//a[contains(@href,'/mnjuser/recommendedjobs')]",
+        "//img[contains(@class,'nI-gNb-icon-img')]",
+    ]
+    for xp in strong_markers:
+        try:
+            el = driver.find_element(By.XPATH, xp)
+            if el.is_displayed():
+                return True
+        except Exception:
+            continue
+    return False
+
+
+def _find_first(driver, selectors, timeout: float = 15.0):
+    """Try each selector until one returns a visible, enabled element."""
+    end = time.time() + timeout
+    while time.time() < end:
+        for sel in selectors:
+            try:
+                els = driver.find_elements(By.CSS_SELECTOR, sel)
+                for el in els:
+                    if el.is_displayed() and el.is_enabled():
+                        return el, sel
+            except Exception:
+                continue
+        time.sleep(0.4)
+    return None, None
+
+
+def _find_button(driver, selectors, timeout: float = 10.0):
+    """Same as _find_first but for (By, selector) tuples."""
+    end = time.time() + timeout
+    while time.time() < end:
+        for by, sel in selectors:
+            try:
+                els = driver.find_elements(by, sel)
+                for el in els:
+                    if el.is_displayed() and el.is_enabled():
+                        return el
+            except Exception:
+                continue
+        time.sleep(0.4)
+    return None
+
+
+def _dump_inputs(driver):
+    """Print every <input> on the page â€” helps debug selector issues."""
+    print("[login] --- All <input> fields on page ---")
+    try:
+        for i, inp in enumerate(driver.find_elements(By.TAG_NAME, "input")):
+            try:
+                print(f"  [{i}] placeholder={inp.get_attribute('placeholder')!r} "
+                      f"name={inp.get_attribute('name')!r} "
+                      f"type={inp.get_attribute('type')!r} "
+                      f"id={inp.get_attribute('id')!r}")
+            except Exception:
+                pass
+    except Exception:
+        print("  (failed to enumerate)")
+
+
+# Backward-compatible alias
+login = ensure_logged_in
+
+
+================================================================================
+FILE: main.py
+================================================================================
+
+"""
+Entry point.
+Usage:
+    python main.py "Data Analyst" "Bangalore"
+"""
+import random
+import sys
+from datetime import datetime
+
+from browser import build_driver
+from login import ensure_logged_in as login
+from job_search import search_jobs
+from human_agent import HumanAgent
+
+
+def main():
+    keyword = sys.argv[1] if len(sys.argv) > 1 else "Data Analyst"
+    location = sys.argv[2] if len(sys.argv) > 2 else ""
+
+    driver = None
+    try:
+        print("[main] Launching undetected Chrome...")
+        driver = build_driver()
+        agent = HumanAgent(driver)
+
+        agent.idle(random.uniform(2.0, 4.0))
+        login(driver)
+
+        agent.read_page()
+        agent.idle(random.uniform(3.0, 6.0))
+
+        ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+        out = f"naukri_{keyword.replace(' ', '_')}_{ts}.csv"
+
+        jobs = search_jobs(driver, keyword, location,
+                           max_pages=3, output_csv=out)
+
+        print(f"[main] Done. {len(jobs)} jobs -> {out}")
+        input("[main] Press Enter to close Chrome...")
+
+    except Exception as e:
+        print(f"[main] Error: {e}")
+        input("[main] Press Enter to exit...")
+    finally:
+        if driver:
+            try:
+                driver.quit()
+            except Exception:
+                pass
+
+
+if __name__ == "__main__":
+    main()
+
+
+================================================================================
+FILE: requirements.txt
+================================================================================
+
+asttokens==3.0.2
+attrs==26.1.0
+backcall==0.2.0
+beautifulsoup4==4.15.0
+bleach==6.4.0
+certifi==2026.7.22
+cffi==2.1.1
+charset-normalizer==3.5.2
+colorama==0.4.6
+decorator==5.3.1
+defusedxml==0.7.1
+docopt==0.6.2
+executing==2.3.0
+fastjsonschema==2.22.2
+h11==0.16.0
+idna==3.20
+ipython==8.12.3
+jedi==0.20.1
+Jinja2==3.1.6
+jsonschema==4.26.0
+jsonschema-specifications==2025.9.1
+jupyter_client==8.10.0
+jupyter_core==5.9.1
+jupyterlab_pygments==0.3.0
+MarkupSafe==3.0.4
+matplotlib-inline==0.2.2
+mistune==3.4.0
+nbclient==0.11.0
+nbconvert==7.17.2
+nbformat==5.11.1
+outcome==1.3.0.post0
+packaging==26.3
+pandocfilters==1.5.1
+parso==0.8.7
+pickleshare==0.7.5
+platformdirs==4.13.5
+prompt_toolkit==3.0.53
+pure_eval==0.2.4
+pycparser==3.11
+Pygments==2.21.0
+PySocks==1.7.1
+python-dateutil==2.9.0.post0
+python-dotenv==1.2.4
+pyzmq==27.2.0
+referencing==0.37.0
+requests==2.34.2
+rpds-py==2026.9.1
+selenium==4.51.0
+setuptools==84.0.0
+six==1.17.0
+sniffio==1.3.1
+sortedcontainers==2.4.0
+soupsieve==3.0.3
+stack-data==0.6.3
+tinycss2==1.5.1
+tornado==6.5.10
+traitlets==5.16.1
+trio==0.34.0
+trio-websocket==0.12.2
+typing_extensions==4.16.0
+undetected-chromedriver==3.5.5
+urllib3==2.8.0
+wcwidth==0.9.2
+webencodings==0.6.1
+websocket-client==1.9.2
+websockets==17.2
+wsproto==1.3.2
+yarg==0.1.9
+
+
+================================================================================
+FILE: stealth.py
+================================================================================
+
+"""
+JS-level fingerprint patches applied after driver creation.
+"""
+from selenium.webdriver import Chrome
+
+
+_STEALTH_JS = r"""
+Object.defineProperty(navigator, 'webdriver', {get: () => undefined});
+
+['cdc_adoQpoasnfa76pfcZLmcfl_Array',
+ 'cdc_adoQpoasnfa76pfcZLmcfl_Promise',
+ 'cdc_adoQpoasnfa76pfcZLmcfl_Symbol'
+].forEach(k => { try { delete window[k]; } catch(e) {} });
+
+window.chrome = window.chrome || { runtime: {} };
+
+(() => {
+    const q = window.navigator.permissions.query;
+    window.navigator.permissions.query = (p) =>
+        p.name === 'notifications'
+            ? Promise.resolve({ state: Notification.permission })
+            : q(p);
+})();
+"""
+
+
+def apply_stealth(driver: Chrome) -> None:
+    try:
+        driver.execute_cdp_cmd(
+            "Page.addScriptToEvaluateOnNewDocument",
+            {"source": _STEALTH_JS},
+        )
+    except Exception as e:
+        print(f"[stealth] CDP inject failed: {e}")
+
+    try:
+        driver.execute_script(_STEALTH_JS)
+    except Exception:
+        pass

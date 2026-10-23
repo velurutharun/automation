@@ -4,3 +4,5 @@ naukri_chrome_profile/
 *.log
 __pycache__/
 *.pyc
+service_account.json
+application_answers.json

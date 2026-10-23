@@ -1,5 +1,5 @@
 """
-HumanAgent — wraps a Selenium driver with human-like behaviors.
+HumanAgent — wraps a Selenium driver with genuinely human-like behaviors.
 """
 import random
 import time
@@ -8,11 +8,21 @@ from selenium.webdriver.common.action_chains import ActionChains
 from selenium.webdriver.common.keys import Keys
 
 
-P_THINKING_PAUSE    = 0.08
-P_TYPO              = 0.03
+# ---- Probabilities ----
+P_HESITATION        = 0.06
+P_THINKING_PAUSE    = 0.10
 P_SCROLL_BACK       = 0.35
-P_DOUBLE_TAKE       = 0.10
-P_READ_BEFORE_CLICK = 0.60
+
+
+def _char_delay() -> float:
+    r = random.random()
+    if r < 0.05:
+        return random.uniform(0.025, 0.06)
+    if r < 0.80:
+        return random.uniform(0.07, 0.16)
+    if r < 0.95:
+        return random.uniform(0.16, 0.30)
+    return random.uniform(0.30, 0.55)
 
 
 class HumanAgent:
@@ -32,18 +42,20 @@ class HumanAgent:
     def thinking_pause(self):
         time.sleep(random.uniform(0.6, 1.8))
 
-    # ---------- Mouse ----------
-    def _move_mouse_random(self):
-        try:
-            ActionChains(self.driver).move_by_offset(
-                random.randint(-80, 80), random.randint(-80, 80)
-            ).perform()
-            self.micro_pause()
-        except Exception:
-            pass
+    def natural_pause(self):
+        r = random.random()
+        if r < 0.30:
+            time.sleep(random.uniform(2.5, 6.0))
+        elif r < 0.65:
+            time.sleep(random.uniform(0.8, 2.0))
+        else:
+            time.sleep(random.uniform(0.2, 0.6))
 
+    def idle_look_away(self, seconds=None):
+        time.sleep(seconds or random.uniform(3.0, 8.0))
+
+    # ---------- Mouse ----------
     def move_to(self, element):
-        self._move_mouse_random()
         ActionChains(self.driver).move_to_element(element).perform()
         self.micro_pause()
 
@@ -53,39 +65,46 @@ class HumanAgent:
 
     # ---------- Click ----------
     def click(self, element):
-        self.move_to(element)
-        if random.random() < P_DOUBLE_TAKE:
-            self._move_mouse_random()
-            self.micro_pause()
-            self.move_to(element)
-        if random.random() < P_READ_BEFORE_CLICK:
-            self.thinking_pause()
-        try:
-            element.click()
-        except Exception:
-            self.driver.execute_script("arguments[0].click();", element)
+        ActionChains(self.driver).move_to_element(element).pause(
+            random.uniform(0.1, 0.3)
+        ).click().perform()
         self.wait(0.3, 0.9)
 
-    # ---------- Type ----------
+    # ---------- Typing engine ----------
     def type_into(self, element, text: str, fast: bool = False):
         self.click(element)
-        lo, hi = (0.05, 0.12) if fast else (0.08, 0.22)
+        self.micro_pause()
 
-        for ch in text:
-            if random.random() < P_TYPO and ch.isalpha():
-                wrong = random.choice("abcdefghijklmnopqrstuvwxyz")
-                element.send_keys(wrong)
-                time.sleep(random.uniform(0.05, 0.15))
-                element.send_keys(Keys.BACKSPACE)
-                time.sleep(random.uniform(0.05, 0.15))
+        words = text.split(" ")
+        for wi, word in enumerate(words):
+            for ci, ch in enumerate(word):
+                self._send_key(element, ch)
 
-            element.send_keys(ch)
-            time.sleep(random.uniform(lo, hi))
+                if fast:
+                    time.sleep(random.uniform(0.045, 0.10))
+                else:
+                    time.sleep(_char_delay())
 
-            if random.random() < P_THINKING_PAUSE:
-                self.thinking_pause()
+                if random.random() < P_HESITATION and 0 < ci < len(word) - 1:
+                    time.sleep(random.uniform(0.25, 0.65))
 
-        self.wait(0.2, 0.5)
+            if wi < len(words) - 1:
+                self._send_key(element, " ")
+                if random.random() < P_THINKING_PAUSE:
+                    self.thinking_pause()
+                else:
+                    time.sleep(random.uniform(0.10, 0.35))
+
+        self.wait(0.25, 0.6)
+
+    def _send_key(self, element, key):
+        try:
+            element.send_keys(key)
+        except Exception:
+            try:
+                ActionChains(self.driver).send_keys(key).perform()
+            except Exception:
+                pass
 
     # ---------- Scroll ----------
     def scroll_like_reading(self, steps: int = None):
@@ -103,19 +122,19 @@ class HumanAgent:
                 time.sleep(random.uniform(1.0, 2.5))
 
     def scroll_to_element(self, element):
-        self.driver.execute_script(
-            "arguments[0].scrollIntoView({behavior:'smooth', block:'center'});",
-            element,
-        )
+        try:
+            self.driver.execute_script(
+                "arguments[0].scrollIntoView({behavior:'smooth', block:'center'});",
+                element,
+            )
+        except Exception:
+            pass
         time.sleep(random.uniform(0.8, 1.6))
 
-    # ---------- Passive behavior ----------
+    # ---------- Passive ----------
     def idle(self, seconds=None):
         seconds = seconds or random.uniform(2.0, 5.0)
-        end = time.time() + seconds
-        while time.time() < end:
-            self._move_mouse_random()
-            time.sleep(random.uniform(0.4, 1.2))
+        time.sleep(seconds)
 
     def read_page(self):
         self.read_pause(1.2, 2.5)

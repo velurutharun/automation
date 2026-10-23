@@ -1,6 +1,5 @@
 """
-One-shot diagnostic — prints what Naukri actually shows and
-whether the login fields are found.
+One-shot diagnostic - prints what Naukri shows and whether login fields found.
 """
 import time
 
@@ -32,25 +31,18 @@ def main():
     print("-" * 60)
 
     print("All <input> elements on the page:")
-    all_inputs = d.find_elements(By.TAG_NAME, "input")
-    if not all_inputs:
-        print("  (none)")
-    for i, inp in enumerate(all_inputs):
+    for i, inp in enumerate(d.find_elements(By.TAG_NAME, "input")):
         try:
-            ph = inp.get_attribute("placeholder") or ""
-            nm = inp.get_attribute("name") or ""
-            tp = inp.get_attribute("type") or ""
-            idd = inp.get_attribute("id") or ""
-            print(f"  [{i}] placeholder={ph!r} name={nm!r} type={tp!r} id={idd!r}")
+            print(f"  [{i}] placeholder={inp.get_attribute('placeholder')!r} "
+                  f"name={inp.get_attribute('name')!r} "
+                  f"type={inp.get_attribute('type')!r} "
+                  f"id={inp.get_attribute('id')!r}")
         except Exception as e:
             print(f"  [{i}] error reading: {e}")
 
     print("-" * 60)
     print("All <button> elements on the page:")
-    all_buttons = d.find_elements(By.TAG_NAME, "button")
-    if not all_buttons:
-        print("  (none)")
-    for i, btn in enumerate(all_buttons):
+    for i, btn in enumerate(d.find_elements(By.TAG_NAME, "button")):
         try:
             txt = (btn.text or "").strip().replace("\n", " ")
             print(f"  [{i}] {txt!r}")
